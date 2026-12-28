@@ -1,0 +1,11 @@
+{
+  "servers": {
+    "car-manual-rag": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "<PROJECT_ROOT>/src/server.js"
+      ]
+    }
+  }
+}

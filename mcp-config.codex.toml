@@ -1,0 +1,5 @@
+# Fragment for a Codex config.toml. Merge with your existing configuration.
+# Replace <PROJECT_ROOT> with the absolute path to your local checkout.
+[mcp_servers.car_manual_rag]
+command = "node"
+args = ["<PROJECT_ROOT>/src/server.js"]

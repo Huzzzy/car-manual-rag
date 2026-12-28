@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "car-manual-rag": {
+      "command": "node",
+      "args": [
+        "<PROJECT_ROOT>/src/server.js"
+      ]
+    }
+  }
+}

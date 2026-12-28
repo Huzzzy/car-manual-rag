@@ -1,0 +1,27 @@
+{
+  "name": "car-manual-rag",
+  "version": "1.0.0",
+  "description": "Harness-agnostic local hybrid RAG with stdio and Streamable HTTP MCP transports",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "car-manual-rag-mcp": "src/server.js",
+    "car-manual-rag-http": "src/http-server.js"
+  },
+  "scripts": {
+    "ingest": "node src/ingest.js",
+    "search": "node src/cli-search.js",
+    "server": "node src/server.js",
+    "server:http": "node src/http-server.js",
+    "test": "node --test test/unit.test.js",
+    "test:smoke": "node scripts/smoke-test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  }
+}
