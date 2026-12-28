@@ -13,7 +13,7 @@
     "search": "node src/cli-search.js",
     "server": "node src/server.js",
     "server:http": "node src/http-server.js",
-    "test": "node --test test/unit.test.js",
+    "test": "node --test test/*.test.js",
     "test:smoke": "node scripts/smoke-test.js"
   },
   "engines": {

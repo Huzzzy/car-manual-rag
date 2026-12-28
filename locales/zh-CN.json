@@ -1,0 +1,23 @@
+{
+  "displayName": "X50+ 说明书 RAG",
+  "shortDescription": "基于 BELGEE X50+ 说明书并标注页码回答问题",
+  "longDescription": "面向 Kimi Work 的本地 RAG 插件，在本地检索 BELGEE X50+ 说明书，并引用印刷页码作答。",
+  "developerName": "Huzzzy",
+  "tryPrompts": [
+    "Auto Hold 如何工作？",
+    "需要加什么汽油，油箱容量是多少？",
+    "发动机无法启动怎么办？"
+  ],
+  "mcpOverrides": {
+    "car-manual-rag": {
+      "displayName": "X50+ 说明书 RAG",
+      "description": "本地说明书检索与页面读取"
+    }
+  },
+  "skillOverrides": {
+    "car-manual-rag": {
+      "displayName": "X50+ 说明书 RAG",
+      "description": "根据说明书准确回答并标注印刷页码"
+    }
+  }
+}

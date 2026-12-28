@@ -1,0 +1,14 @@
+{
+  "version": "2",
+  "plugins": [
+    {
+      "id": "car-manual-rag",
+      "displayName": "Руководство X50+ (RAG)",
+      "description": "Локальный RAG по руководству BELGEE X50+ для Kimi Work: ответы по тексту инструкции с указанием печатных страниц.",
+      "source": "https://github.com/Huzzzy/car-manual-rag",
+      "clients": [
+        "desktop"
+      ]
+    }
+  ]
+}

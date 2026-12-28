@@ -1,0 +1,23 @@
+{
+  "displayName": "X50+ Manual RAG",
+  "shortDescription": "Answers from the BELGEE X50+ manual with page references",
+  "longDescription": "Local RAG plugin for Kimi Work. Searches the indexed BELGEE X50+ manual locally and answers with printed page numbers.",
+  "developerName": "Huzzzy",
+  "tryPrompts": [
+    "How does Auto Hold work?",
+    "What fuel and fuel tank capacity are specified?",
+    "What should I do if the engine will not start?"
+  ],
+  "mcpOverrides": {
+    "car-manual-rag": {
+      "displayName": "X50+ Manual RAG",
+      "description": "Local search and page reading for the manual"
+    }
+  },
+  "skillOverrides": {
+    "car-manual-rag": {
+      "displayName": "X50+ Manual RAG",
+      "description": "Accurate answers with printed page references"
+    }
+  }
+}

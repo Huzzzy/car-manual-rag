@@ -1,0 +1,54 @@
+{
+  "$schema": "https://catalog.msh.team/misc/kimi.plugin.schema.json",
+  "name": "car-manual-rag",
+  "version": "0.1.0",
+  "description": "Локальный поиск по руководству BELGEE X50+ с ответами по проверенному тексту и ссылками на страницы.",
+  "keywords": [
+    "car",
+    "manual",
+    "RAG",
+    "MCP",
+    "BELGEE",
+    "X50"
+  ],
+  "author": "Huzzzy",
+  "skillInstructions": "Для вопросов о BELGEE X50+ сначала используй search_manual. Если фрагмент неполный, используй get_chunk_context или read_pages. Отвечай только по найденному тексту и указывай printed_page (печатный номер страницы). Не путай его с pdf_page.",
+  "interface": {
+    "displayName": "Руководство X50+ (RAG)",
+    "shortDescription": "Ответы по инструкции BELGEE X50+ с номерами страниц",
+    "longDescription": "Локальный RAG-плагин для Kimi Work. Ищет по проиндексированному руководству BELGEE X50+ через эмбеддинги и полнотекстовый поиск, уточняет контекст по страницам и отвечает со ссылками на печатные номера страниц. Поиск и модель эмбеддингов работают локально.",
+    "developerName": "Huzzzy",
+    "websiteURL": "https://github.com/Huzzzy/car-manual-rag",
+    "category": "LIFESTYLE_HEALTH",
+    "defaultLocale": "en-US",
+    "locales": "./locales/",
+    "tryPrompts": [
+      "Как работает Auto Hold и когда он срабатывает?",
+      "Какой бензин нужен и какой объём топливного бака?",
+      "Что делать, если двигатель не заводится?"
+    ],
+    "skillOverrides": {
+      "car-manual-rag": {
+        "displayName": "Вопросы по руководству X50+",
+        "description": "Точные ответы по инструкции с указанием печатных страниц"
+      }
+    },
+    "mcpOverrides": {
+      "car-manual-rag": {
+        "displayName": "Инструкция X50+ RAG",
+        "description": "Локальный поиск по руководству и чтение страниц"
+      }
+    },
+    "hostKind": "local"
+  },
+  "skills": "./skills/",
+  "mcpServers": {
+    "car-manual-rag": {
+      "command": "node",
+      "args": [
+        "./scripts/plugin-mcp.mjs"
+      ],
+      "cwd": "./"
+    }
+  }
+}

@@ -1,125 +1,78 @@
-# Car Manual RAG
+# Car Manual RAG для Kimi Work
 
-Локальный гибридный RAG по PDF-инструкции и harness-agnostic MCP-сервер на Node.js. Нет зависимости от конкретного агента, LLM или клиента: retrieval работает локально, а найденный контекст можно использовать с Kimi, Claude, GPT, локальной моделью или обычным скриптом.
+Локальный RAG по PDF-руководству и **Kimi Work plugin** (`mcp + skills`). Плагин поднимает собственный stdio MCP-сервер и учит Kimi Work отвечать по проверенному тексту инструкции с номерами печатных страниц.
 
-## Возможности
+**Поддерживаемый плагинный хост — только Kimi Work desktop.** Это ограничено и в `marketplace.json` (`clients: ["desktop"]`).
 
-- **MCP stdio** — клиент запускает `src/server.js` и закрывает его после сессии.
-- **MCP Streamable HTTP** — сервер доступен по URL, endpoint по умолчанию `http://127.0.0.1:3210/mcp`.
-- **CLI** — поиск для скриптов и агентов без MCP, в том числе с JSON-выводом.
-- **Гибридный retrieval** — локальные эмбеддинги `multilingual-e5-small` + SQLite FTS5 BM25, объединённые Reciprocal Rank Fusion.
-- **Ответы со ссылками на страницы** — хранятся и печатный номер страницы, и номер страницы внутри PDF.
+## Что внутри
 
-Один набор пяти tools доступен через все MCP-транспорты:
+- `kimi.plugin.json` — родной манифест Kimi в корне репозитория.
+- `marketplace.json` — Kimi marketplace format v2 для установки по URL каталога.
+- `skills/car-manual-rag/SKILL.md` — правила поиска, уточнения контекста и цитирования страниц.
+- `src/` — гибридный retrieval и MCP-сервер.
+- `scripts/plugin-mcp.mjs` — stdio launcher внутри установленной копии плагина.
+- `scripts/setup.mjs` — явная однократная установка зависимостей и построение индекса. **Автоматически не запускается.**
 
-| Tool | Назначение |
-|---|---|
-| `search_manual` | Гибридный поиск, опциональные фильтры `page_from`, `page_to`, `section` |
-| `read_pages` | Чтение до 8 страниц целиком |
-| `get_chunk_context` | Соседние чанки на той же странице |
-| `list_manual_sections` | Разделы и диапазоны страниц |
-| `manual_info` | Метаданные индекса и название документа |
+MCP-сервер выполняет retrieval. Ответ генерирует модель Kimi Work. Внешний API эмбеддингов не используется: `multilingual-e5-small` работает локально.
 
-MCP-сервер выполняет retrieval, а ответ генерирует модель в вашем harness. Внешний LLM API для индексации или поиска не используется.
+## Поиск
 
-## Быстрый старт
+Гибридный поиск объединяет:
 
-Требования:
+- локальные эмбеддинги `multilingual-e5-small` (cosine similarity);
+- SQLite FTS5 BM25 для точных терминов, названий и значений;
+- Reciprocal Rank Fusion для объединения списков кандидатов.
 
-- Node.js >= 22.5 с `node:sqlite` (проверено на Node.js 26).
-- Python с пакетом `pypdf` — только для индексации PDF. Для запуска готового индекса Python не нужен.
+MCP tools: `search_manual`, `read_pages`, `get_chunk_context`, `list_manual_sections`, `manual_info`.
+
+## Установка из GitHub / marketplace
+
+В репозитории `marketplace.json` содержит `source: https://github.com/Huzzzy/car-manual-rag` и ограничение `clients: ["desktop"]`.
+
+Варианты установки:
+
+1. Дать Kimi Plugin Builder ссылку на репозиторий и попросить импортировать его как Kimi plugin.
+2. Подключить в Kimi Work этот URL как custom marketplace:
+
+   `https://raw.githubusercontent.com/Huzzzy/car-manual-rag/main/marketplace.json`
+
+3. Установить непосредственно из GitHub-репозитория через поддерживаемый UI кастомной установки.
+
+### Однократная подготовка чистой установки
+
+В публичный Git сейчас не входят исходный PDF (он принадлежит правообладателю), `node_modules` и готовая база индекса. Поэтому установка из чистого GitHub checkout требует однократной подготовки **в папке установленной копии плагина**:
 
 ```bash
-git clone git@github.com:Huzzzy/car-manual-rag.git
-cd car-manual-rag
+node "/absolute/path/to/installed/plugin/scripts/setup.mjs" "/absolute/path/to/manual.pdf"
+```
+
+Скрипт выполняет `npm ci` и собирает `data/manual.db`. После его завершения перезагрузите/перезапустите MCP сервера плагина в Kimi Work. Путь к установленной копии можно посмотреть в карточке плагина или найти по имени `kimi.plugin.json` в каталоге `plugins/managed` текущего Kimi runtime.
+
+По умолчанию launcher ищет базу в таком порядке:
+
+1. `CAR_MANUAL_RAG_DB_PATH` или `MANUAL_DB_PATH` из окружения.
+2. `<plugin root>/data/manual.db` (сюда собирает `setup.mjs`).
+3. `~/.local/share/car-manual-rag/manual.db` (или под `XDG_DATA_HOME`).
+
+Первая индексация или первый поиск скачивает локальную модель в кэш. Для построения индекса нужен Python с пакетом `pypdf`; сканированный PDF без текстового слоя требует предварительного OCR.
+
+## Разработка и проверка
+
+```bash
 npm ci
-
-# Создайте индекс по своему PDF. PDF не входит в Git.
-npm run ingest -- \
-  --pdf /absolute/path/to/manual.pdf \
-  --db "$PWD/data/manual.db"
-
-npm run search -- "какое масло лить"
+npm run ingest -- --pdf /absolute/path/to/manual.pdf
 npm test
 npm run test:smoke
 ```
 
-По умолчанию путь к PDF — `documents/x50-plus-manual.pdf`, путь к индексу — `data/manual.db`. PDF, `data/`, `node_modules` и кэш модели исключены из Git. При первой индексации или первом поиске модель автоматически скачивается в `.cache/models`.
+Используется Node.js >= 22.5 с `node:sqlite` (проверено на Node.js 26).
 
-## Команды
+Название документа не зашито: оно берётся из `MANUAL_DOCUMENT_TITLE`, затем из PDF `Title`, иначе из имени PDF-файла.
 
-```bash
-npm run ingest                         # пересобрать индекс по умолчанию
-npm run search -- "какое масло лить"   # человекочитаемый вывод
-npm run search -- --json "как прикурить"
-npm run server                         # MCP stdio
-npm run server:http                    # MCP Streamable HTTP
-npm test                               # unit-тесты
-npm run test:smoke                     # retrieval + реальные stdio и HTTP MCP клиенты
-```
+## Безопасность и данные
 
-Переменные окружения:
-
-| Переменная | Назначение | По умолчанию |
-|---|---|---|
-| `MANUAL_DB_PATH` | Путь к SQLite-индексу | `<project>/data/manual.db` |
-| `MANUAL_PDF_PATH` | PDF для `npm run ingest` | `<project>/documents/x50-plus-manual.pdf` |
-| `EMBEDDING_MODEL` | Модель embeddings | `Xenova/multilingual-e5-small` |
-| `MANUAL_DOCUMENT_TITLE` | Необязательное ручное название документа | PDF `Title` или имя PDF без расширения |
-| `MCP_HTTP_HOST` | Интерфейс HTTP-сервера | `127.0.0.1` |
-| `MCP_HTTP_PORT` | Порт HTTP-сервера | `3210` |
-
-Сервер можно запускать из любой рабочей директории: пути по умолчанию вычисляются от расположения кода. Все параметры подключения можно переопределить через env.
-
-## Несколько инструкций
-
-Используйте отдельную базу для каждого руководства:
-
-```bash
-npm run ingest -- \
-  --pdf /absolute/path/to/another-manual.pdf \
-  --db /absolute/path/to/another-manual.db
-
-MANUAL_DB_PATH=/absolute/path/to/another-manual.db npm run server
-```
-
-В MCP-конфиге клиента укажите тот же `MANUAL_DB_PATH` в `env` сервера и задайте серверу отдельное имя. Индексация пересобирает базу целиком; несколько PDF в одну существующую базу пока не дописываются.
-
-## Название документа
-
-Название не зашито в код. При индексации приоритет такой:
-
-1. `MANUAL_DOCUMENT_TITLE`.
-2. Метаданные PDF `Title`.
-3. Имя PDF без `.pdf`.
-
-`MANUAL_DOCUMENT_TITLE` также работает при запуске сервера и переопределяет название без пересборки базы.
-
-## Подключение к MCP-клиенту
-
-В репозитории лежат шаблоны, которые нужно объединить с существующими настройками клиента, а не копировать поверх них:
-
-- `mcp-config.json` — распространённый формат с `mcpServers`.
-- `mcp-config.http.json` — HTTP URL-вариант того же формата.
-- `mcp-config.vscode.json` — формат VS Code с `servers`.
-- `mcp-config.codex.toml` — TOML-фрагмент для формата `[mcp_servers.*]`.
-
-Замените `<PROJECT_ROOT>` на абсолютный путь к локальной копии репозитория. В stdio-примерах используется нейтральный `"command": "node"`. Если GUI-клиент не видит `node` из-за своего `PATH`, укажите абсолютный путь из `node -p 'process.execPath'`.
-
-Для HTTP-конфигурации сервер нужно запустить заранее:
-
-```bash
-npm run server:http
-```
-
-По умолчанию он слушает только `127.0.0.1`. При выставлении в сеть через `0.0.0.0` используйте reverse proxy с TLS и аутентификацией.
-
-## Как устроен индекс и retrieval
-
-- Извлечение текста: `pypdf`, страница за страницей. Для сканированного PDF без текстового слоя сначала требуется OCR.
-- Чанки: до 1200 символов, перекрытие 180, страницы не склеиваются.
-- Хранение: встроенный в Node.js `node:sqlite`, таблицы `pages`, `chunks`, `meta` и виртуальная таблица FTS5.
-- Эмбеддинги: `Xenova/multilingual-e5-small` quantized, 384 измерения.
-- Объединение кандидатов: Reciprocal Rank Fusion.
-
-В ответах ориентируйтесь на `citation` / `printed_page` — печатный номер страницы руководства. `pdf_page` — номер страницы внутри PDF и может отличаться. Редкую табличную вёрстку при сомнениях проверяйте через `read_pages` или визуально в исходном PDF.
+- PDF и производный индекс не публикуются в GitHub.
+- Поиск и embeddings локальные; плагин не отправляет текст руководства во внешний сервис embeddings.
+- Ответы модели передаются в контекст вашей модели Kimi Work так же, как результаты других локальных инструментов.
+- В ответах skill использует `printed_page` (`стр. N`), а не индекс страницы PDF.
+- Если инструкция различает исполнения `Тип I` / `Тип II` или опциональное оборудование, skill обязан это упомянуть, а не молча выбрать вариант.

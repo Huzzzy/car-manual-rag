@@ -1,7 +1,0 @@
-{
-  "mcpServers": {
-    "car-manual-rag": {
-      "url": "http://127.0.0.1:3210/mcp"
-    }
-  }
-}
