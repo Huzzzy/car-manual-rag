@@ -28,3 +28,12 @@ test('marketplace is Kimi v2 and exposes the plugin only to desktop clients', ()
   assert.deepEqual(entry.clients, ['desktop']);
   assert.equal(entry.source, 'https://github.com/Huzzzy/car-manual-rag');
 });
+
+test('standalone .mcp.json and config examples are available independently of Kimi', () => {
+  const projectMcp = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, '.mcp.json'), 'utf8'));
+  const generic = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'config-examples', 'mcpServers.json'), 'utf8'));
+  assert.ok(projectMcp.mcpServers['car-manual-rag']);
+  assert.match(projectMcp.mcpServers['car-manual-rag'].args[0], /\$\{CLAUDE_PROJECT_DIR\}/);
+  assert.match(generic.mcpServers['car-manual-rag'].args[0], /<PROJECT_ROOT>/);
+  assert.ok(fs.existsSync(path.join(PROJECT_ROOT, 'config-examples', 'codex.config.toml')));
+});

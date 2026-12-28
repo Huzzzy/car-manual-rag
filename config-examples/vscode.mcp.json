@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "car-manual-rag": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "<PROJECT_ROOT>/src/server.js"
+      ],
+      "env": {
+        "MANUAL_DB_PATH": "<PROJECT_ROOT>/data/manual.db"
+      }
+    }
+  }
+}

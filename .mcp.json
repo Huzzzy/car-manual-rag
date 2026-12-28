@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "car-manual-rag": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR}/src/server.js"
+      ],
+      "env": {
+        "MANUAL_DB_PATH": "${CLAUDE_PROJECT_DIR}/data/manual.db"
+      }
+    }
+  }
+}

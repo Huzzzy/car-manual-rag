@@ -1,0 +1,11 @@
+# Merge into ~/.codex/config.toml or trusted-project .codex/config.toml.
+# Replace <PROJECT_ROOT> with the absolute path to your local checkout.
+
+[mcp_servers.car_manual_rag]
+command = "node"
+args = ["<PROJECT_ROOT>/src/server.js"]
+cwd = "<PROJECT_ROOT>"
+
+# Alternative if you started `npm run server:http` yourself:
+# [mcp_servers.car_manual_rag]
+# url = "http://127.0.0.1:3210/mcp"
