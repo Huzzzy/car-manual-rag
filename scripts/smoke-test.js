@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -163,6 +164,30 @@ try {
     arguments: {},
   });
   assert.equal(invalidImageResponse.isError, true);
+
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-output-test-'));
+  try {
+    const customDirResponse = await client.callTool({
+      name: 'search_manual_images',
+      arguments: { query: 'смарт-ключ кнопки дистанционный запуск', limit: 1, include_images: false, output_dir: tmpOut },
+    });
+    assert.notEqual(customDirResponse.isError, true);
+    const customDirPayload = JSON.parse(customDirResponse.content.find((part) => part.type === 'text').text);
+    assert.ok(customDirPayload.results[0].output_image_path.startsWith(tmpOut));
+    assert.ok(fs.existsSync(customDirPayload.results[0].output_image_path));
+
+    const customPath = path.join(tmpOut, 'nested', 'key-crop.jpg');
+    const customPathResponse = await client.callTool({
+      name: 'get_manual_image',
+      arguments: { printed_page: 15, crop: { x: 0.1, y: 0.64, width: 0.38, height: 0.24 }, output_path: customPath },
+    });
+    assert.notEqual(customPathResponse.isError, true);
+    const customPathPayload = JSON.parse(customPathResponse.content.find((part) => part.type === 'text').text);
+    assert.equal(customPathPayload.output_image_path, customPath);
+    assert.ok(fs.existsSync(customPath));
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+  }
 } finally {
   await client.close();
 }

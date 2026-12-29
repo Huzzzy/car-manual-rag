@@ -1,17 +1,19 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import path from 'node:path';
 import { z } from 'zod';
 
 /** Harness-agnostic MCP server factory shared by stdio and HTTP transports. */
 export function createManualMcpServer(retriever) {
   const server = new McpServer({
     name: 'car-manual-rag',
-    version: '0.2.2',
+    version: '0.2.3',
   }, {
     instructions: [
       retriever.info().title || 'Локальный поиск по руководству.',
       'Главное правило выбора формата ответа: если вопрос про физическое действие («как отодвинуть сиденье», «как удалённо завести», «как открыть капот», «как заменить лампу»), про расположение («где бачок/предохранитель/кнопка/рычаг») или про внешний вид («как выглядит значок/деталь», «покажи») — сначала визуализируй: найди схему через search_manual_images (или страницу через get_manual_image по printed_page) и СРАЗУ в первом ответе вставь картинку пользователю через Markdown ![описание](output_image_path) вместе с короткими шагами и ссылкой на стр. N. Не отвечай простынёй текста с вопросом «показать схему?» в конце.',
       'НЕ прикрепляй картинки без явной просьбы к вопросам о характеристиках и значениях (какой бензин/масло лить, объём бака, давление в шинах, мощность) и к вопросам о принципе работы («принцип работы ICC», «как работает Auto Hold», «почему горит лампа») — там достаточно точного текста с номером страницы. Пути по меню мультимедиа описывай текстом, скриншоты меню давай только если пользователь просит показать или путь невозможно понять без картинки.',
-      'По схемам: соответствие номера и названия бери из поля legend (оно уже отсортировано по номеру, т.к. в сыром тексте колонки переплетаются), если его нет — из текста read_pages. Порядок и направление действий сверяй по процедурному тексту соседних страниц (read_pages) и картинке. Положение на изображении определяй визуально, не выдумывай линии-указатели. Направления давай относительно автомобиля («в сторону спинки», «со стороны водительской двери»), а не «правая сторона рисунка». Кроп делай только через get_manual_image (он сам сохраняет файл и возвращает output_image_path), не через Bash/Python.',
+      'Показ картинки в чате Kimi Work: клиент рендерит inline Markdown-изображения ТОЛЬКО по АБСОЛЮТНОМУ пути к файлу ВНУТРИ рабочей папки текущего чата (относительные пути и файлы вне workspace не отображаются). Поэтому в Kimi Work всегда сохраняй картинки сразу туда: в search_manual_images передавай output_dir="<абсолютная рабочая папка чата>/manual-images", а в get_manual_image — output_path="<абсолютная рабочая папка чата>/manual-crops/<имя>.jpg". Не используй image_path исходной страницы или путь в data/rendered вне workspace для вставки в ответ Kimi Work и не копируй файлы через Bash.',
+      'По схемам: соответствие номера и названия бери из поля legend (оно уже отсортировано по номеру, т.к. в сыром тексте колонки переплетаются), если его нет — из текста read_pages. Порядок и направление действий сверяй по процедурному тексту соседних страниц (read_pages) и картинке. Положение на изображении определяй визуально, не выдумывай линии-указатели. Направления давай относительно автомобиля («в сторону спинки», «со стороны водительской двери»), а не «правая сторона рисунка». Кроп делай только через get_manual_image, не через Bash/Python.',
       'Опирайся только на найденный контекст, указывай печатную страницу (printed_page/citation), не путай её с pdf_page. Если модель не получает image-блоки (не-vision клиент), читай image_path/output_image_path своим инструментом просмотра изображений перед описанием расположения.',
     ].join(' '),
   });
@@ -55,6 +57,7 @@ export function createManualMcpServer(retriever) {
       image_base64: z.string().max(20_000_000).optional().describe('Фотография в base64 или data URI, если локальный путь недоступен'),
       limit: z.number().int().min(1).max(5).default(3).describe('Сколько страниц-кандидатов вернуть (до 5). При поиске новой страницы оставляй 2–3, чтобы выбрать подходящую глазами и по legend; пользователю показывай 1 лучшую'),
       include_images: z.boolean().default(true).describe('Прикрепить ли найденные страницы как image-блоки MCP для просмотра моделью'),
+      output_dir: z.string().min(1).max(2048).optional().describe('Папка для сохранения JPG-кандидатов. В Kimi Work передай АБСОЛЮТНЫЙ путь рабочей папки текущего чата (например <workspace>/manual-images) — клиент показывает inline-картинки только из рабочей папки чата'),
       page_from: z.number().int().min(1).optional().describe('Нижний предел печатного номера страницы'),
       page_to: z.number().int().min(1).optional().describe('Верхний предел печатного номера страницы'),
       section: z.string().min(1).max(160).optional().describe('Фильтр по подстроке названия раздела'),
@@ -64,11 +67,18 @@ export function createManualMcpServer(retriever) {
       const payload = await retriever.searchImages(args);
       const content = [];
       const results = [];
+      const outputDir = args.output_dir ? path.resolve(args.output_dir) : null;
       for (const item of payload.results) {
-        if (args.include_images) {
-          const rendered = await retriever.renderImage(item.image_id, { max_width: 1600 });
+        if (args.include_images || outputDir) {
+          const pagePart = item.printed_page ?? item.pdf_page;
+          const outputPath = outputDir
+            ? path.join(outputDir, `manual-p${pagePart}-i${item.image_id}.jpg`)
+            : undefined;
+          const rendered = await retriever.renderImage(item.image_id, { max_width: 1600, output_path: outputPath });
           results.push({ ...item, output_image_path: rendered.output_image_path });
-          content.push({ type: 'image', data: rendered.data_base64, mimeType: rendered.mime_type });
+          if (args.include_images) {
+            content.push({ type: 'image', data: rendered.data_base64, mimeType: rendered.mime_type });
+          }
         } else {
           results.push(item);
         }
@@ -93,7 +103,7 @@ export function createManualMcpServer(retriever) {
         height: z.number().min(0.001).max(1),
       }).optional().describe('Нормализованная область: x,y — левый верхний угол, width,height — размер в долях страницы'),
       max_width: z.number().int().min(256).max(2600).default(1800).describe('Максимальная ширина результата в пикселях'),
-      output_path: z.string().min(1).max(2048).optional().describe('Необязательный путь сохранения JPG (например, в рабочую папку проекта); по умолчанию сохраняется в <папка базы>/rendered/'),
+      output_path: z.string().min(1).max(2048).optional().describe('Необязательный путь сохранения JPG. В Kimi Work указывай путь ВНУТРИ рабочей папки текущего чата (например <workspace>/manual-crops/p15-key.jpg), иначе клиент не покажет картинку из папки базы. По умолчанию сохраняется в <папка базы>/rendered/'),
     }).strict(),
   }, async (args) => {
     try {
