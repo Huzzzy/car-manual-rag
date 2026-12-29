@@ -72,6 +72,16 @@ test('filters procedural steps out of legend labels', () => {
   assert.deepEqual(parseNumberedLegend(steps), {});
 });
 
+test('rejects sparse leftovers of multilingual procedure steps masquerading as legend', () => {
+  const mozaRu = '1. Прикрепите основание к монтажному кронштейну, используя 4 отверстия для винтов в основании. 2.Подключите шнур питания и шнур USB. 3. Включите устройство коротким нажатием. 4. Загрузите программу. 5. Обновляйте экосистему в один клик.';
+  assert.deepEqual(parseNumberedLegend(mozaRu), {});
+  const mozaEn = '1. Attach the base to the mounting bracket. 2. Connect the power connector. 3. Short press the power button. 5. One click updates the MOZA ecosystem';
+  assert.deepEqual(parseNumberedLegend(mozaEn), {});
+  // Even if intermediate steps are dropped by length, a non-contiguous set must not become legend.
+  const gapped = '1. Крышка масла 4. Кнопка старт 5. Механический ключ';
+  assert.deepEqual(parseNumberedLegend(gapped), {});
+});
+
 test('keeps page image folders isolated per database file', () => {
   assert.equal(pageImagesDirName('/data/manual.db'), 'page-images');
   assert.equal(pageImagesDirName('/data/kettle.db'), 'kettle-page-images');

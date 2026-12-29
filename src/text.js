@@ -177,7 +177,17 @@ const IMPERATIVE_WORDS = new Set([
   'убедитесь', 'проверьте', 'затяните', 'отверните', 'снимите', 'слейте', 'залейте', 'включите',
   'выключите', 'начните', 'отсоедините', 'подсоедините', 'сложите', 'разложите', 'удерживайте',
   'удержите', 'вращайте', 'прижмите', 'вытяните', 'введите', 'дождитесь', 'подождите',
+  'прикрепите', 'прикрепить', 'обновляйте', 'обновите', 'подключите', 'подключить', 'выберите',
+  'посетите', 'настройте', 'закрепите', 'присоедините', 'воспользуйтесь', 'загрузите', 'загрузить',
+  'включить', 'выключить', 'повернуть', 'открыть', 'закрыть', 'снять',
+  // Non-Russian manuals: procedure steps start with these verbs too.
+  'attach', 'connect', 'press', 'open', 'close', 'turn', 'plug', 'select', 'install', 'remove',
+  'download', 'ensure', 'visit', 'push', 'pull', 'rotate', 'fixez', 'connectez', 'appuyez',
+  'befestigen', 'verbinden', 'befestige', 'drücken', 'fije', 'conecte',
 ]);
+const IMPERATIVE_PHRASE_PREFIXES = [
+  'one click', 'short press', 'long press', 'for more', 'pour plus', 'для получения',
+];
 const NON_LABEL_START_WORDS = new Set([
   'когда', 'если', 'чтобы', 'для', 'после', 'перед', 'при', 'не', 'во', 'из', 'от',
 ]);
@@ -192,7 +202,8 @@ export function parseNumberedLegend(text) {
   const clean = cleanText(text || '');
   if (!clean) return {};
 
-  const markerRe = /(?:^|\s)(\d{1,2})\.\s+(?=\S)/g;
+  // Allow "2.Подключите" (no space after dot) while ignoring decimals like "2.0".
+  const markerRe = /(?:^|\s)(\d{1,2})\.\s*(?=[\p{L}])/gu;
   const markers = [];
   let match;
   while ((match = markerRe.exec(clean)) !== null) {
@@ -206,18 +217,30 @@ export function parseNumberedLegend(text) {
     let label = clean.slice(current.contentStart, end).trim();
     const periodSpace = label.indexOf('. ');
     if (periodSpace !== -1) label = label.slice(0, periodSpace);
-    label = label.replace(/[;.\s]+$/, '').trim();
+    const jpPeriod = label.indexOf('。');
+    if (jpPeriod !== -1) label = label.slice(0, jpPeriod);
+    label = label.replace(/[;.。\s]+$/, '').trim();
 
-    if (current.n < 1 || current.n > 40 || label.length < 3 || label.length > 110) continue;
-    const words = label.toLocaleLowerCase('ru-RU').split(/[^\p{L}]+/u).filter(Boolean);
+    if (current.n < 1 || current.n > 40 || label.length < 3 || label.length > 140) continue;
+    const lowerLabel = label.toLocaleLowerCase('ru-RU');
+    const words = lowerLabel.split(/[^\p{L}]+/u).filter(Boolean);
     const firstWord = words[0] || '';
     if (IMPERATIVE_WORDS.has(firstWord) || NON_LABEL_START_WORDS.has(firstWord)) continue;
+    // Japanese sentence steps contain kana; callout labels parser is tuned for Latin/Cyrillic scripts.
+    if (/[\u3040-\u30ff]/.test(label)) continue;
+    if (IMPERATIVE_PHRASE_PREFIXES.some((prefix) => lowerLabel.startsWith(prefix))) continue;
     if (/чтобы(?=\s|[,;:]|$)/iu.test(label) || /в противном случае/iu.test(label)) continue;
     if (!entries.has(current.n)) entries.set(current.n, label);
   }
 
-  if (entries.size < 2) return {};
-  return Object.fromEntries([...entries.entries()].sort((a, b) => a[0] - b[0]));
+  if (entries.size < 3) return {};
+  // Callout legends are numbered 1..N densely; surviving sparse subsets like {1,5} or {1,3,5}
+  // are procedure steps whose middle items were filtered out by length or phrasing.
+  const keys = [...entries.keys()].sort((a, b) => a - b);
+  for (let i = 0; i < keys.length; i += 1) {
+    if (keys[i] !== i + 1) return {};
+  }
+  return Object.fromEntries(keys.map((k) => [k, entries.get(k)]));
 }
 
 export function buildFtsQuery(query) {
