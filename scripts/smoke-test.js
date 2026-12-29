@@ -53,6 +53,8 @@ try {
   assert.ok(visual.results.some((item) => item.printed_page === 14), 'Expected motor compartment page 14 in visual top 5');
   const motorPage = visual.results.find((item) => item.printed_page === 14);
   assert.match(motorPage.text, /Бачок стеклоомывателя/);
+  assert.equal(motorPage.legend['8'], 'Бачок стеклоомывателя');
+  assert.deepEqual(Object.keys(motorPage.legend), ['1', '2', '3', '4', '5', '6', '7', '8']);
   const sameImage = await retriever.searchImages({ image_path: motorPage.image_path, limit: 5 });
   assert.equal(sameImage.results[0].printed_page, 14, 'Image-to-image self match should find page 14 first');
   const combined = await retriever.searchImages({
@@ -68,6 +70,9 @@ try {
     max_width: 1400,
   });
   assert.ok(crop.data_base64.length > 10000);
+  assert.ok(fs.existsSync(crop.output_image_path), 'renderImage must save crop JPG to output_image_path');
+  assert.ok(fs.statSync(crop.output_image_path).size > 10000);
+  assert.equal(retriever.findImageByPrintedPage(14).id, motorPage.image_id);
 
   const page = retriever.readPages(14, 14);
   assert.ok(page.pages.length >= 1);
@@ -125,6 +130,7 @@ try {
   assert.notEqual(imageResponse.isError, true);
   const imagePayload = JSON.parse(imageResponse.content.find((part) => part.type === 'text').text);
   assert.ok(imagePayload.results.some((item) => item.printed_page === 14));
+  assert.ok(imagePayload.results.every((item) => fs.existsSync(item.output_image_path)));
   assert.equal(imageResponse.content.filter((part) => part.type === 'image').length, 3);
   const firstId = imagePayload.results[0].image_id;
   const cropResponse = await client.callTool({
@@ -133,6 +139,24 @@ try {
   });
   assert.notEqual(cropResponse.isError, true);
   assert.equal(cropResponse.content.filter((part) => part.type === 'image').length, 1);
+  const cropPayload = JSON.parse(cropResponse.content.find((part) => part.type === 'text').text);
+  assert.ok(fs.existsSync(cropPayload.output_image_path), 'MCP get_manual_image must return saved crop path');
+
+  const byPageResponse = await client.callTool({
+    name: 'get_manual_image',
+    arguments: { printed_page: 15 },
+  });
+  assert.notEqual(byPageResponse.isError, true);
+  const byPagePayload = JSON.parse(byPageResponse.content.find((part) => part.type === 'text').text);
+  assert.equal(byPagePayload.printed_page, 15);
+  assert.equal(byPagePayload.legend['4'], 'Кнопка дистанционного запуска двигателя/определения местоположения автомобиля');
+  assert.ok(fs.existsSync(byPagePayload.output_image_path));
+
+  const invalidImageResponse = await client.callTool({
+    name: 'get_manual_image',
+    arguments: {},
+  });
+  assert.equal(invalidImageResponse.isError, true);
 } finally {
   await client.close();
 }

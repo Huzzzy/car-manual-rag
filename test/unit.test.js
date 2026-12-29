@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzePage, buildFtsQuery, chunkText, parseTocEntries, resolveDocumentTitle } from '../src/text.js';
+import { analyzePage, buildFtsQuery, chunkText, parseNumberedLegend, parseTocEntries, resolveDocumentTitle } from '../src/text.js';
 
 test('detects running header, section and printed page', () => {
   const page = analyzePage(
@@ -46,6 +46,29 @@ test('parses wrapped TOC headings and ignores backwards layout duplicates', () =
     { page: 24, title: 'Пусковой переключатель' },
     { page: 27, title: 'Сиденья' },
   ]);
+});
+
+test('parses interleaved two-column legend and sorts keys numerically', () => {
+  const text = 'Моторный отсек 1. Расширительный бачок системы охлаждения двигателя 5. Блок предохранителей в моторном отсеке 2. Крышка маслозаливной горловины 6. Корпус воздушного фильтра 3. Бачок тормозной жидкости 7. Масляный щуп 4. Аккумуляторная батарея 8. Бачок стеклоомывателя';
+  const legend = parseNumberedLegend(text);
+  assert.deepEqual(Object.keys(legend), ['1', '2', '3', '4', '5', '6', '7', '8']);
+  assert.equal(legend['8'], 'Бачок стеклоомывателя');
+  assert.equal(legend['5'], 'Блок предохранителей в моторном отсеке');
+});
+
+test('parses key legend verbatim without swapping labels 2 and 3', () => {
+  const text = 'Кнопки ключа. 1. Кнопка запирания дверей; 2. Кнопка отпирания двери богажного отделения; 3. Кнопка отпирания двери; 4. Кнопка дистанционного запуска двигателя/определения местоположения автомобиля; 5. Запасной механический ключ. • Если вы не помните';
+  const legend = parseNumberedLegend(text);
+  assert.deepEqual(Object.keys(legend), ['1', '2', '3', '4', '5']);
+  assert.equal(legend['1'], 'Кнопка запирания дверей');
+  assert.equal(legend['2'], 'Кнопка отпирания двери богажного отделения');
+  assert.equal(legend['3'], 'Кнопка отпирания двери');
+  assert.equal(legend['5'], 'Запасной механический ключ');
+});
+
+test('filters procedural steps out of legend labels', () => {
+  const steps = '1. Сдвиньте переключатель вперед или назад, чтобы отрегулировать продольное положение сиденья. 2. Переместите переключатель вверх или вниз, чтобы отрегулировать высоту подушки сиденья. 3. Когда автомобиль разблокирован, нажмите на правую сторону крышки, чтобы открыть ее';
+  assert.deepEqual(parseNumberedLegend(steps), {});
 });
 
 test('builds safe FTS prefix query and removes stop words', () => {

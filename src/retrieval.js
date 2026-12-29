@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { DEFAULT_DB_PATH } from './config.js';
-import { buildFtsQuery } from './text.js';
+import { buildFtsQuery, parseNumberedLegend } from './text.js';
 import { embedOne } from './embeddings.js';
 import { embedClipImages, embedClipText } from './vision.js';
 
@@ -269,21 +270,25 @@ export class ManualRetriever {
       }).sort((a, b) => b.score - a.score);
 
       const maxScore = ranked[0]?.score || 1;
-      const results = ranked.slice(0, limit).map(({ image, score }) => ({
-        image_id: image.id,
-        citation: pageLabel(image),
-        printed_page: image.printed_page,
-        pdf_page: image.pdf_page,
-        section: image.section,
-        width: image.width,
-        height: image.height,
-        image_path: image.image_path,
-        score: round(score / maxScore),
-        text_score: textVector ? round(textScores.get(image.id)) : null,
-        clip_text_score: clipTextVector ? round(clipTextScores.get(image.id)) : null,
-        clip_image_score: queryImageVector ? round(clipImageScores.get(image.id)) : null,
-        text: image.text,
-      }));
+      const results = ranked.slice(0, limit).map(({ image, score }) => {
+        const legend = parseNumberedLegend(image.text);
+        return {
+          image_id: image.id,
+          citation: pageLabel(image),
+          printed_page: image.printed_page,
+          pdf_page: image.pdf_page,
+          section: image.section,
+          width: image.width,
+          height: image.height,
+          image_path: image.image_path,
+          ...(Object.keys(legend).length ? { legend } : {}),
+          score: round(score / maxScore),
+          text_score: textVector ? round(textScores.get(image.id)) : null,
+          clip_text_score: clipTextVector ? round(clipTextScores.get(image.id)) : null,
+          clip_image_score: queryImageVector ? round(clipImageScores.get(image.id)) : null,
+          text: image.text.length > 2500 ? `${image.text.slice(0, 2500)}…` : image.text,
+        };
+      });
 
       return {
         query,
@@ -292,14 +297,21 @@ export class ManualRetriever {
         results,
         total_candidates: filtered.length,
         ranked_candidates: candidatePool.length,
-        note: 'Изображения прикреплены к ответу как MCP image blocks. Соответствие «номер → название» бери из текста легенды, а положение и линии-указатели определяй визуально по картинке. Если линия не читается, вызови get_manual_image с crop. Не выдумывай трассировку.',
+        note: 'Изображения прикреплены как MCP image blocks для твоего просмотра. Чтобы показать схему пользователю, вставь в ответ Markdown ![...](image_path) (готовый файл страницы) или output_image_path из get_manual_image для точного увеличенного кропа — не вырезай через Bash/Python. legend (если есть) — соответствие «номер → название» из текста, уже отсортированное по номеру (в исходном тексте колонки могут идти вперемешку, например 1,5,2,6). Положение и линии проверяй визуально по картинке, шаги действий — по text/read_pages. Направления пиши относительно автомобиля/детали (в сторону спинки, к двери), а не сторон картинки.',
       };
     } finally {
       fs.rmSync(temporaryDir, { recursive: true, force: true });
     }
   }
 
-  async renderImage(imageId, { crop, max_width = 1800 } = {}) {
+  findImageByPrintedPage(printedPage) {
+    const page = Number(printedPage);
+    const image = this.images.find((item) => item.printed_page === page);
+    if (!image) throw new Error(`No page image found for printed_page ${printedPage}`);
+    return image;
+  }
+
+  async renderImage(imageId, { crop, max_width = 1800, output_path } = {}) {
     const image = this.imagesById.get(Number(imageId));
     if (!image) throw new Error(`Image ${imageId} not found`);
     if (!fs.existsSync(image.image_path)) throw new Error(`Image file missing: ${image.image_path}`);
@@ -328,9 +340,28 @@ export class ManualRetriever {
       .jpeg({ quality: 92 })
       .toBuffer({ resolveWithObject: true });
 
+    let targetPath;
+    if (output_path) {
+      if (typeof output_path !== 'string' || !output_path.trim()) throw new Error('output_path must be a non-empty path');
+      targetPath = path.resolve(output_path.trim());
+      if (!/\.jpe?g$/i.test(targetPath)) targetPath += '.jpg';
+    } else {
+      const renderedDir = path.join(this.dbDir, 'rendered');
+      const hash = crypto.createHash('sha256')
+        .update(JSON.stringify({ id: image.id, crop: appliedCrop, max_width }))
+        .digest('hex')
+        .slice(0, 12);
+      const pagePart = image.printed_page ?? image.pdf_page;
+      targetPath = path.join(renderedDir, `p${pagePart}-i${image.id}-${hash}.jpg`);
+    }
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, data);
+
+    const legend = parseNumberedLegend(image.text);
     return {
       data_base64: data.toString('base64'),
       mime_type: 'image/jpeg',
+      output_image_path: targetPath,
       output_width: info.width,
       output_height: info.height,
       applied_crop: appliedCrop,
@@ -343,7 +374,8 @@ export class ManualRetriever {
         width: image.width,
         height: image.height,
         image_path: image.image_path,
-        text: image.text,
+        ...(Object.keys(legend).length ? { legend } : {}),
+        text: image.text.length > 2500 ? `${image.text.slice(0, 2500)}…` : image.text,
       },
     };
   }

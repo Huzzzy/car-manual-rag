@@ -170,6 +170,56 @@ const STOP_WORDS = new Set([
   'не', 'на', 'в', 'во', 'с', 'со', 'по', 'из', 'к', 'у', 'о', 'об', 'и', 'а', 'но',
 ]);
 
+const IMPERATIVE_WORDS = new Set([
+  'нажмите', 'нажать', 'нажимайте', 'сдвиньте', 'сдвинуть', 'переместите', 'поднимите', 'поднимайте',
+  'опустите', 'опускайте', 'потяните', 'откиньтесь', 'возьмитесь', 'установите', 'откройте', 'закройте',
+  'вставьте', 'извлеките', 'поверните', 'поворачивайте', 'надавите', 'отпустите', 'отпускайте',
+  'убедитесь', 'проверьте', 'затяните', 'отверните', 'снимите', 'слейте', 'залейте', 'включите',
+  'выключите', 'начните', 'отсоедините', 'подсоедините', 'сложите', 'разложите', 'удерживайте',
+  'удержите', 'вращайте', 'прижмите', 'вытяните', 'введите', 'дождитесь', 'подождите',
+]);
+const NON_LABEL_START_WORDS = new Set([
+  'когда', 'если', 'чтобы', 'для', 'после', 'перед', 'при', 'не', 'во', 'из', 'от',
+]);
+
+/**
+ * Extract numbered callout labels ("1. Label; 2. Label") into a number-keyed map.
+ * Multi-column PDF text often interleaves labels (1, 5, 2, 6...), so markers are matched
+ * anywhere and the result object is ordered by numeric key. Procedural steps starting
+ * with imperative verbs are excluded so they do not masquerade as part names.
+ */
+export function parseNumberedLegend(text) {
+  const clean = cleanText(text || '');
+  if (!clean) return {};
+
+  const markerRe = /(?:^|\s)(\d{1,2})\.\s+(?=\S)/g;
+  const markers = [];
+  let match;
+  while ((match = markerRe.exec(clean)) !== null) {
+    markers.push({ n: Number(match[1]), contentStart: match.index + match[0].length, matchIndex: match.index });
+  }
+
+  const entries = new Map();
+  for (let i = 0; i < markers.length; i += 1) {
+    const current = markers[i];
+    const end = i + 1 < markers.length ? markers[i + 1].matchIndex : clean.length;
+    let label = clean.slice(current.contentStart, end).trim();
+    const periodSpace = label.indexOf('. ');
+    if (periodSpace !== -1) label = label.slice(0, periodSpace);
+    label = label.replace(/[;.\s]+$/, '').trim();
+
+    if (current.n < 1 || current.n > 40 || label.length < 3 || label.length > 110) continue;
+    const words = label.toLocaleLowerCase('ru-RU').split(/[^\p{L}]+/u).filter(Boolean);
+    const firstWord = words[0] || '';
+    if (IMPERATIVE_WORDS.has(firstWord) || NON_LABEL_START_WORDS.has(firstWord)) continue;
+    if (/чтобы(?=\s|[,;:]|$)/iu.test(label) || /в противном случае/iu.test(label)) continue;
+    if (!entries.has(current.n)) entries.set(current.n, label);
+  }
+
+  if (entries.size < 2) return {};
+  return Object.fromEntries([...entries.entries()].sort((a, b) => a[0] - b[0]));
+}
+
 export function buildFtsQuery(query) {
   const tokens = (query.toLocaleLowerCase('ru-RU').match(/[\p{L}\p{N}]+/gu) || [])
     .filter((token) => token.length >= 2 && !STOP_WORDS.has(token))
