@@ -1,8 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
 import { DEFAULT_DB_PATH } from './config.js';
 import { buildFtsQuery } from './text.js';
 import { embedOne } from './embeddings.js';
+import { embedClipImages, embedClipText } from './vision.js';
 
 function blobToVector(blob) {
   const bytes = Uint8Array.from(blob);
@@ -19,19 +23,25 @@ function round(value, digits = 4) {
   return Number(value.toFixed(digits));
 }
 
-function pageLabel(chunk) {
-  return chunk.printed_page !== null
-    ? `стр. ${chunk.printed_page}`
-    : `PDF-стр. ${chunk.pdf_page}`;
+function pageLabel(item) {
+  return item.printed_page !== null
+    ? `стр. ${item.printed_page}`
+    : `PDF-стр. ${item.pdf_page}`;
+}
+
+function ranks(items, scoreSelector) {
+  const sorted = [...items].sort((a, b) => scoreSelector(b) - scoreSelector(a));
+  return new Map(sorted.map((item, index) => [item.id, index + 1]));
 }
 
 export class ManualRetriever {
   constructor(dbPath = process.env.MANUAL_DB_PATH || DEFAULT_DB_PATH) {
-    dbPath = dbPath || DEFAULT_DB_PATH;
-    if (!fs.existsSync(dbPath)) {
-      throw new Error(`Index not found: ${dbPath}. Run "npm run ingest" first.`);
+    this.dbPath = dbPath || DEFAULT_DB_PATH;
+    if (!fs.existsSync(this.dbPath)) {
+      throw new Error(`Index not found: ${this.dbPath}. Run "npm run ingest" first.`);
     }
-    this.db = new DatabaseSync(dbPath, { readOnly: true });
+    this.dbDir = path.dirname(path.resolve(this.dbPath));
+    this.db = new DatabaseSync(this.dbPath, { readOnly: true });
     this.meta = Object.fromEntries(
       this.db.prepare('SELECT key, value FROM meta').all().map((row) => [row.key, row.value]),
     );
@@ -43,6 +53,19 @@ export class ManualRetriever {
       embedding: blobToVector(row.embedding),
     }));
     this.chunksById = new Map(this.chunks.map((chunk) => [chunk.id, chunk]));
+
+    const hasImages = this.db.prepare(
+      "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'page_images'",
+    ).get();
+    this.images = hasImages
+      ? this.db.prepare('SELECT * FROM page_images ORDER BY id').all().map((row) => ({
+        ...row,
+        image_path: path.resolve(this.dbDir, row.image_path),
+        clip_embedding: blobToVector(row.clip_embedding),
+        text_embedding: blobToVector(row.text_embedding),
+      }))
+      : [];
+    this.imagesById = new Map(this.images.map((image) => [image.id, image]));
   }
 
   close() {
@@ -54,17 +77,19 @@ export class ManualRetriever {
       title: process.env.MANUAL_DOCUMENT_TITLE || this.meta.document_title || 'Документ без названия',
       pdf_pages: Number(this.meta.page_count || 0),
       chunks: this.chunks.length,
+      page_images: this.images.length,
       embedding_model: this.meta.model_name,
-      retrieval: 'hybrid: multilingual-e5-small cosine similarity + SQLite FTS5 BM25',
+      vision_model: this.meta.vision_model || null,
+      retrieval: 'hybrid text: multilingual-e5-small + FTS5; images: CLIP + multilingual-e5 + FTS5',
       page_numbering: 'printed_page — номер, напечатанный на странице; pdf_page — страница PDF-файла',
     };
   }
 
-  filterChunk(chunk, { page_from, page_to, section } = {}) {
-    const effectivePage = chunk.printed_page ?? chunk.pdf_page;
+  filterChunk(item, { page_from, page_to, section } = {}) {
+    const effectivePage = item.printed_page ?? item.pdf_page;
     if (page_from !== undefined && effectivePage < page_from) return false;
     if (page_to !== undefined && effectivePage > page_to) return false;
-    if (section && !chunk.section.toLocaleLowerCase('ru-RU').includes(section.toLocaleLowerCase('ru-RU'))) {
+    if (section && !item.section.toLocaleLowerCase('ru-RU').includes(section.toLocaleLowerCase('ru-RU'))) {
       return false;
     }
     return true;
@@ -74,15 +99,20 @@ export class ManualRetriever {
     if (!ftsQuery) return [];
     const rows = this.db.prepare(`
       SELECT rowid AS id, bm25(chunks_fts) AS rank
-      FROM chunks_fts
-      WHERE chunks_fts MATCH ?
-      ORDER BY rank
-      LIMIT 250
+      FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY rank LIMIT 250
     `).all(ftsQuery);
-
-    return rows
-      .map((row) => this.chunksById.get(Number(row.id)))
+    return rows.map((row) => this.chunksById.get(Number(row.id)))
       .filter((chunk) => chunk && this.filterChunk(chunk, options));
+  }
+
+  imageLexicalCandidates(ftsQuery, options) {
+    if (!ftsQuery) return [];
+    const rows = this.db.prepare(`
+      SELECT rowid AS id, bm25(page_images_fts) AS rank
+      FROM page_images_fts WHERE page_images_fts MATCH ? ORDER BY rank LIMIT 200
+    `).all(ftsQuery);
+    return rows.map((row) => this.imagesById.get(Number(row.id)))
+      .filter((image) => image && this.filterChunk(image, options));
   }
 
   async search(query, {
@@ -105,14 +135,11 @@ export class ManualRetriever {
     const semanticRanked = filtered
       .map((chunk) => ({ chunk, semantic: dot(queryVector, chunk.embedding) }))
       .sort((a, b) => b.semantic - a.semantic);
-
     const semanticRank = new Map(semanticRanked.map((item, index) => [item.chunk.id, index + 1]));
     const semanticScore = new Map(semanticRanked.map((item) => [item.chunk.id, item.semantic]));
-    const ftsQuery = buildFtsQuery(query);
-    const lexicalRanked = this.lexicalCandidates(ftsQuery, options);
+    const lexicalRanked = this.lexicalCandidates(buildFtsQuery(query), options);
     const lexicalRank = new Map(lexicalRanked.map((chunk, index) => [chunk.id, index + 1]));
 
-    // Reciprocal Rank Fusion combines incomparable cosine and BM25 scales safely.
     const candidates = new Map();
     for (const { chunk } of semanticRanked.slice(0, 120)) candidates.set(chunk.id, chunk);
     for (const chunk of lexicalRanked.slice(0, 120)) candidates.set(chunk.id, chunk);
@@ -143,25 +170,194 @@ export class ManualRetriever {
       query,
       results,
       total_candidates: filtered.length,
-      note: 'Ответ давай только по найденному тексту и указывай citation. При нехватке контекста используй read_pages или get_chunk_context. Если данные противоречат опыту/оборудованию конкретного авто, скажи об этом.',
+      note: 'Ответ давай только по найденному тексту и указывай citation. Для схем и визуального расположения используй search_manual_images.',
+    };
+  }
+
+  async prepareQueryImage({ image_path, image_base64 }, temporaryDir) {
+    if (image_path && image_base64) throw new Error('Pass either image_path or image_base64, not both');
+    if (!image_path && !image_base64) return null;
+
+    let input;
+    if (image_path) {
+      if (!fs.existsSync(image_path)) throw new Error(`Image file not found: ${image_path}`);
+      input = image_path;
+    } else {
+      const clean = image_base64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').replace(/\s+/g, '');
+      if (!clean || clean.length > 20_000_000) throw new Error('image_base64 is empty or too large');
+      input = Buffer.from(clean, 'base64');
+    }
+
+    const target = path.join(temporaryDir, 'query-image.jpg');
+    await sharp(input)
+      .rotate()
+      .resize({ width: 2200, height: 2200, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 92 })
+      .toFile(target);
+    return target;
+  }
+
+  async searchImages({
+    query = '',
+    query_en = '',
+    image_path,
+    image_base64,
+    limit = 3,
+    page_from,
+    page_to,
+    section,
+  } = {}) {
+    if (!this.images.length) {
+      throw new Error('Image index is missing. Re-run "npm run ingest" with the updated code.');
+    }
+    query = (query || '').trim();
+    query_en = (query_en || '').trim();
+    if (!query && !query_en && !image_path && !image_base64) {
+      throw new Error('Provide query, query_en, image_path or image_base64');
+    }
+    limit = Math.max(1, Math.min(Number(limit) || 3, 5));
+    const options = { page_from, page_to, section };
+    const filtered = this.images.filter((image) => this.filterChunk(image, options));
+    if (!filtered.length) return { query, results: [], total_candidates: 0 };
+
+    const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'manual-image-query-'));
+    try {
+      const queryImagePath = await this.prepareQueryImage({ image_path, image_base64 }, temporaryDir);
+      const textQuery = query || query_en;
+      const textVector = textQuery ? await embedOne(textQuery, 'query') : null;
+      const clipTextInput = query_en || (/[a-z]/i.test(query) ? query : '');
+      const clipTextVector = clipTextInput
+        ? await embedClipText(clipTextInput, this.images[0].image_path)
+        : null;
+      const queryImageVectors = queryImagePath
+        ? await embedClipImages([queryImagePath], this.images[0].image_path)
+        : null;
+      const queryImageVector = queryImageVectors?.[0] || null;
+
+      const textScores = new Map(filtered.map((image) => [image.id, textVector ? dot(textVector, image.text_embedding) : 0]));
+      const clipTextScores = new Map(filtered.map((image) => [image.id, clipTextVector ? dot(clipTextVector, image.clip_embedding) : 0]));
+      const clipImageScores = new Map(filtered.map((image) => [image.id, queryImageVector ? dot(queryImageVector, image.clip_embedding) : 0]));
+      const lexicalRanked = this.imageLexicalCandidates(buildFtsQuery(query), options);
+      const lexicalScore = new Map(lexicalRanked.map((image, index) => [image.id, 1 / (index + 1)]));
+
+      // With a user photo, text may only rerank visually plausible candidates, never import a visually unrelated winner.
+      const candidatePool = queryImageVector
+        ? [...filtered].sort((a, b) => clipImageScores.get(b.id) - clipImageScores.get(a.id))
+          .slice(0, Math.min(filtered.length, Math.max(25, limit * 8)))
+        : filtered;
+
+      const scoreLists = [];
+      if (queryImageVector) {
+        scoreLists.push([6.0, ranks(candidatePool, (image) => clipImageScores.get(image.id))]);
+        if (textVector) scoreLists.push([0.5, ranks(candidatePool, (image) => textScores.get(image.id))]);
+        if (clipTextVector) scoreLists.push([0.2, ranks(candidatePool, (image) => clipTextScores.get(image.id))]);
+        if (lexicalRanked.length) scoreLists.push([0.05, ranks(candidatePool, (image) => lexicalScore.get(image.id) || 0)]);
+      } else {
+        if (textVector) scoreLists.push([1.3, ranks(candidatePool, (image) => textScores.get(image.id))]);
+        if (clipTextVector) scoreLists.push([1.0, ranks(candidatePool, (image) => clipTextScores.get(image.id))]);
+        if (lexicalRanked.length) scoreLists.push([0.8, ranks(candidatePool, (image) => lexicalScore.get(image.id) || 0)]);
+      }
+
+      const rrfK = 60;
+      const ranked = candidatePool.map((image) => {
+        let score = 0;
+        for (const [weight, rankMap] of scoreLists) {
+          const rank = rankMap.get(image.id);
+          if (rank) score += weight / (rrfK + rank);
+        }
+        return { image, score };
+      }).sort((a, b) => b.score - a.score);
+
+      const maxScore = ranked[0]?.score || 1;
+      const results = ranked.slice(0, limit).map(({ image, score }) => ({
+        image_id: image.id,
+        citation: pageLabel(image),
+        printed_page: image.printed_page,
+        pdf_page: image.pdf_page,
+        section: image.section,
+        width: image.width,
+        height: image.height,
+        image_path: image.image_path,
+        score: round(score / maxScore),
+        text_score: textVector ? round(textScores.get(image.id)) : null,
+        clip_text_score: clipTextVector ? round(clipTextScores.get(image.id)) : null,
+        clip_image_score: queryImageVector ? round(clipImageScores.get(image.id)) : null,
+        text: image.text,
+      }));
+
+      return {
+        query,
+        query_en: query_en || null,
+        used_query_image: Boolean(queryImageVector),
+        results,
+        total_candidates: filtered.length,
+        ranked_candidates: candidatePool.length,
+        note: 'Изображения прикреплены к ответу как MCP image blocks. Соответствие «номер → название» бери из текста легенды, а положение и линии-указатели определяй визуально по картинке. Если линия не читается, вызови get_manual_image с crop. Не выдумывай трассировку.',
+      };
+    } finally {
+      fs.rmSync(temporaryDir, { recursive: true, force: true });
+    }
+  }
+
+  async renderImage(imageId, { crop, max_width = 1800 } = {}) {
+    const image = this.imagesById.get(Number(imageId));
+    if (!image) throw new Error(`Image ${imageId} not found`);
+    if (!fs.existsSync(image.image_path)) throw new Error(`Image file missing: ${image.image_path}`);
+
+    max_width = Math.max(256, Math.min(Number(max_width) || 1800, 2600));
+    let pipeline = sharp(image.image_path).rotate();
+    let appliedCrop = null;
+    if (crop) {
+      const { x, y, width, height } = crop;
+      if ([x, y, width, height].some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+        throw new Error('Crop coordinates must be finite numbers');
+      }
+      if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1.001 || y + height > 1.001) {
+        throw new Error('Crop must satisfy 0 <= x,y, 0 < width,height and x+width, y+height <= 1');
+      }
+      const left = Math.max(0, Math.min(image.width - 1, Math.floor(x * image.width)));
+      const top = Math.max(0, Math.min(image.height - 1, Math.floor(y * image.height)));
+      const w = Math.min(image.width - left, Math.max(1, Math.round(width * image.width)));
+      const h = Math.min(image.height - top, Math.max(1, Math.round(height * image.height)));
+      appliedCrop = { left, top, width: w, height: h };
+      pipeline = pipeline.extract(appliedCrop);
+    }
+
+    const { data, info } = await pipeline
+      .resize({ width: max_width, withoutEnlargement: true })
+      .jpeg({ quality: 92 })
+      .toBuffer({ resolveWithObject: true });
+
+    return {
+      data_base64: data.toString('base64'),
+      mime_type: 'image/jpeg',
+      output_width: info.width,
+      output_height: info.height,
+      applied_crop: appliedCrop,
+      image: {
+        image_id: image.id,
+        citation: pageLabel(image),
+        printed_page: image.printed_page,
+        pdf_page: image.pdf_page,
+        section: image.section,
+        width: image.width,
+        height: image.height,
+        image_path: image.image_path,
+        text: image.text,
+      },
     };
   }
 
   readPages(from, to) {
     from = Number(from);
     to = to === undefined ? from : Number(to);
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) {
-      throw new Error('Invalid page range');
-    }
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) throw new Error('Invalid page range');
     if (to - from > 7) throw new Error('Read at most 8 pages per call');
 
-    // Match printed page where available, falling back to PDF page for early unnumbered pages.
     const pages = this.db.prepare(`
       SELECT pdf_page, printed_page, section, text FROM pages
-      WHERE COALESCE(printed_page, pdf_page) BETWEEN ? AND ?
-      ORDER BY pdf_page
+      WHERE COALESCE(printed_page, pdf_page) BETWEEN ? AND ? ORDER BY pdf_page
     `).all(from, to);
-
     return {
       requested_pages: [from, to],
       pages: pages.map((page) => ({
@@ -179,19 +375,13 @@ export class ManualRetriever {
     if (!current) throw new Error(`Chunk ${chunkId} not found`);
     before = Math.max(0, Math.min(Number(before) || 0, 3));
     after = Math.max(0, Math.min(Number(after) || 0, 3));
-
     const rows = this.db.prepare(`
-      SELECT id, pdf_page, printed_page, section, chunk_index, text
-      FROM chunks
-      WHERE pdf_page = ? AND chunk_index BETWEEN ? AND ?
-      ORDER BY chunk_index
+      SELECT id, pdf_page, printed_page, section, chunk_index, text FROM chunks
+      WHERE pdf_page = ? AND chunk_index BETWEEN ? AND ? ORDER BY chunk_index
     `).all(current.pdf_page, current.chunk_index - before, current.chunk_index + after);
-
     return {
       chunks: rows.map((chunk) => ({
-        ...chunk,
-        citation: pageLabel(chunk),
-        is_requested_chunk: chunk.id === current.id,
+        ...chunk, citation: pageLabel(chunk), is_requested_chunk: chunk.id === current.id,
       })),
     };
   }

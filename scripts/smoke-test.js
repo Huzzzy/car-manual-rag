@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -22,6 +23,8 @@ const queries = [
 console.log('1/2 Direct retrieval quality checks');
 const retriever = new ManualRetriever();
 try {
+  assert.equal(retriever.info().page_images, 235);
+  assert.notEqual(retriever.info().title, 'Документ без названия');
   for (const { query, pages } of queries) {
     const result = await retriever.search(query, { limit: 5 });
     assert.equal(result.results.length, 5, `No results for: ${query}`);
@@ -41,6 +44,30 @@ try {
   assert.ok(fuel.results.some((item) => /не менее 92/.test(item.text) && /45 л/.test(item.text)));
   const filtered = await retriever.search('заправка топлива', { page_from: 113, page_to: 114, limit: 5 });
   assert.ok(filtered.results.every((item) => item.printed_page >= 113 && item.printed_page <= 114));
+
+  const visual = await retriever.searchImages({
+    query: 'бачок стеклоомывателя моторный отсек',
+    query_en: 'engine compartment washer fluid reservoir',
+    limit: 5,
+  });
+  assert.ok(visual.results.some((item) => item.printed_page === 14), 'Expected motor compartment page 14 in visual top 5');
+  const motorPage = visual.results.find((item) => item.printed_page === 14);
+  assert.match(motorPage.text, /Бачок стеклоомывателя/);
+  const sameImage = await retriever.searchImages({ image_path: motorPage.image_path, limit: 5 });
+  assert.equal(sameImage.results[0].printed_page, 14, 'Image-to-image self match should find page 14 first');
+  const combined = await retriever.searchImages({
+    image_path: motorPage.image_path, query: 'стеклоомыватель', limit: 5,
+  });
+  assert.equal(combined.results[0].printed_page, 14, 'Image-led combined search must keep page 14 first');
+  const base64Image = await retriever.searchImages({
+    image_base64: fs.readFileSync(motorPage.image_path).toString('base64'), limit: 1,
+  });
+  assert.equal(base64Image.results[0].printed_page, 14, 'base64 image query should work');
+  const crop = await retriever.renderImage(motorPage.image_id, {
+    crop: { x: 0.08, y: 0.1, width: 0.84, height: 0.58 },
+    max_width: 1400,
+  });
+  assert.ok(crop.data_base64.length > 10000);
 
   const page = retriever.readPages(14, 14);
   assert.ok(page.pages.length >= 1);
@@ -65,7 +92,10 @@ try {
   const names = tools.tools.map((tool) => tool.name);
   assert.deepEqual(
     names.sort(),
-    ['get_chunk_context', 'list_manual_sections', 'manual_info', 'read_pages', 'search_manual'].sort(),
+    [
+      'get_chunk_context', 'get_manual_image', 'list_manual_sections', 'manual_info',
+      'read_pages', 'search_manual', 'search_manual_images',
+    ].sort(),
   );
 
   const response = await client.callTool({
@@ -83,6 +113,26 @@ try {
     arguments: { from: 98, to: 98 },
   });
   assert.notEqual(pagesResponse.isError, true);
+
+  const imageResponse = await client.callTool({
+    name: 'search_manual_images',
+    arguments: {
+      query: 'бачок стеклоомывателя моторный отсек',
+      query_en: 'engine compartment washer fluid reservoir',
+      limit: 3,
+    },
+  });
+  assert.notEqual(imageResponse.isError, true);
+  const imagePayload = JSON.parse(imageResponse.content.find((part) => part.type === 'text').text);
+  assert.ok(imagePayload.results.some((item) => item.printed_page === 14));
+  assert.equal(imageResponse.content.filter((part) => part.type === 'image').length, 3);
+  const firstId = imagePayload.results[0].image_id;
+  const cropResponse = await client.callTool({
+    name: 'get_manual_image',
+    arguments: { image_id: firstId, crop: { x: 0.1, y: 0.1, width: 0.5, height: 0.4 } },
+  });
+  assert.notEqual(cropResponse.isError, true);
+  assert.equal(cropResponse.content.filter((part) => part.type === 'image').length, 1);
 } finally {
   await client.close();
 }
@@ -106,4 +156,4 @@ try {
   await httpInstance.close();
 }
 
-console.log('\nAll smoke tests passed (retrieval + stdio + Streamable HTTP).');
+console.log('\nAll smoke tests passed (text + images retrieval, stdio with image blocks, Streamable HTTP).');

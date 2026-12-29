@@ -11,7 +11,7 @@ const args = process.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
   console.log([
     'Usage: node scripts/setup.mjs /absolute/path/to/manual.pdf [--db /absolute/path/manual.db] [--skip-install]',
-    'Installs npm dependencies (npm ci) and builds the local SQLite index.',
+    'Installs npm dependencies (npm ci), creates .venv with PDF rendering libraries, and builds text + image indexes.',
   ].join('\n'));
   process.exit(0);
 }
@@ -34,11 +34,11 @@ if (!pdfPath || !fs.existsSync(path.resolve(pdfPath))) {
   process.exit(1);
 }
 
-function run(command, commandArgs) {
+function run(command, commandArgs, env = process.env) {
   const result = spawnSync(command, commandArgs, {
     cwd: root,
     stdio: 'inherit',
-    env: process.env,
+    env,
     shell: process.platform === 'win32' && command === 'npm',
   });
   if (result.status !== 0) {
@@ -48,11 +48,18 @@ function run(command, commandArgs) {
 
 try {
   if (!args.includes('--skip-install')) run('npm', ['ci']);
+  const venvPython = process.platform === 'win32'
+    ? path.join(root, '.venv', 'Scripts', 'python.exe')
+    : path.join(root, '.venv', 'bin', 'python');
+  if (!fs.existsSync(venvPython)) {
+    run(process.env.PYTHON || 'python3', ['-m', 'venv', path.join(root, '.venv')]);
+  }
+  run(venvPython, ['-m', 'pip', 'install', '-r', path.join(root, 'requirements.txt')]);
   run(process.execPath, [
     path.join(root, 'src', 'ingest.js'),
     '--pdf', path.resolve(pdfPath),
     '--db', dbPath,
-  ]);
+  ], { ...process.env, PYTHON: venvPython });
   console.log('\nSetup complete. Reload/restart the car-manual-rag MCP server in Kimi Work before searching.');
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
