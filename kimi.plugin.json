@@ -1,7 +1,7 @@
 {
   "$schema": "https://catalog.msh.team/misc/kimi.plugin.schema.json",
   "name": "car-manual-rag",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Локальный мультимодальный RAG по руководству BELGEE X50+: схемы сразу для «как сделать / где найти / как выглядит», текст для характеристик, поиск по фотографиям.",
   "keywords": [
     "car",
