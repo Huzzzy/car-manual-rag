@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzePage, buildFtsQuery, chunkText, parseNumberedLegend, parseTocEntries, resolveDocumentTitle } from '../src/text.js';
+import { pageImagesDirName } from '../src/config.js';
 
 test('detects running header, section and printed page', () => {
   const page = analyzePage(
@@ -69,6 +70,13 @@ test('parses key legend verbatim without swapping labels 2 and 3', () => {
 test('filters procedural steps out of legend labels', () => {
   const steps = '1. Сдвиньте переключатель вперед или назад, чтобы отрегулировать продольное положение сиденья. 2. Переместите переключатель вверх или вниз, чтобы отрегулировать высоту подушки сиденья. 3. Когда автомобиль разблокирован, нажмите на правую сторону крышки, чтобы открыть ее';
   assert.deepEqual(parseNumberedLegend(steps), {});
+});
+
+test('keeps page image folders isolated per database file', () => {
+  assert.equal(pageImagesDirName('/data/manual.db'), 'page-images');
+  assert.equal(pageImagesDirName('/data/kettle.db'), 'kettle-page-images');
+  assert.equal(pageImagesDirName('/data/my.kettle.manual.db'), 'my.kettle.manual-page-images');
+  assert.notEqual(pageImagesDirName('/data/kettle.db'), pageImagesDirName('/data/teapot.db'));
 });
 
 test('builds safe FTS prefix query and removes stop words', () => {

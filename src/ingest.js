@@ -13,6 +13,7 @@ import {
   VISION_MODEL_NAME,
   CHUNK_OVERLAP,
   CHUNK_SIZE,
+  pageImagesDirName,
 } from './config.js';
 import { analyzePage, chunkText, parseTocEntries, resolveDocumentTitle } from './text.js';
 import { createSchema } from './db.js';
@@ -117,7 +118,8 @@ export async function buildIndex({ pdfPath = DEFAULT_PDF_PATH, dbPath = DEFAULT_
       'passage',
     );
 
-    stagingImages = path.join(path.dirname(dbPath), `.page-images-stage-${process.pid}`);
+    const imagesDirName = pageImagesDirName(dbPath);
+    stagingImages = path.join(path.dirname(dbPath), `.${imagesDirName}-stage-${process.pid}`);
     fs.rmSync(stagingImages, { recursive: true, force: true });
     fs.mkdirSync(stagingImages, { recursive: true });
     for (const page of pages) {
@@ -169,7 +171,7 @@ export async function buildIndex({ pdfPath = DEFAULT_PDF_PATH, dbPath = DEFAULT_
         });
 
         pages.forEach((page, index) => {
-          const relativeImage = path.posix.join('page-images', path.basename(page.render_path));
+          const relativeImage = path.posix.join(imagesDirName, path.basename(page.render_path));
           const result = insertImage.run(
             page.pdf_page,
             page.printed_page,
@@ -192,7 +194,7 @@ export async function buildIndex({ pdfPath = DEFAULT_PDF_PATH, dbPath = DEFAULT_
       db.close();
     }
 
-    const finalImages = path.join(path.dirname(dbPath), 'page-images');
+    const finalImages = path.join(path.dirname(dbPath), imagesDirName);
     fs.rmSync(finalImages, { recursive: true, force: true });
     fs.renameSync(stagingImages, finalImages);
     stagingImages = null;

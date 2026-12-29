@@ -6,7 +6,7 @@ import { z } from 'zod';
 export function createManualMcpServer(retriever) {
   const server = new McpServer({
     name: 'car-manual-rag',
-    version: '0.2.4',
+    version: '0.2.5',
   }, {
     instructions: [
       retriever.info().title || 'Локальный поиск по руководству.',

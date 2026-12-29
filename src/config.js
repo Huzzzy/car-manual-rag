@@ -15,3 +15,13 @@ export const PDF_RENDER_SCALE = 2.5;
 export const PDF_IMAGE_QUALITY = 90;
 export const CHUNK_SIZE = 1200;
 export const CHUNK_OVERLAP = 180;
+
+/**
+ * Folder name for rendered page images next to a database file.
+ * Default manual.db keeps legacy `page-images/`; other databases get their own
+ * `<db-basename>-page-images/` so multiple manuals can share one directory safely.
+ */
+export function pageImagesDirName(dbPath) {
+  const baseName = path.basename(dbPath).replace(/\.db$/i, '') || 'manual';
+  return baseName === 'manual' ? 'page-images' : `${baseName}-page-images`;
+}
