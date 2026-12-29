@@ -254,9 +254,11 @@ export class ManualRetriever {
         if (clipTextVector) scoreLists.push([0.2, ranks(candidatePool, (image) => clipTextScores.get(image.id))]);
         if (lexicalRanked.length) scoreLists.push([0.05, ranks(candidatePool, (image) => lexicalScore.get(image.id) || 0)]);
       } else {
-        if (textVector) scoreLists.push([1.3, ranks(candidatePool, (image) => textScores.get(image.id))]);
-        if (clipTextVector) scoreLists.push([1.0, ranks(candidatePool, (image) => clipTextScores.get(image.id))]);
-        if (lexicalRanked.length) scoreLists.push([0.8, ranks(candidatePool, (image) => lexicalScore.get(image.id) || 0)]);
+        // For Russian text queries e5 + BM25 carry intent reliably; CLIP English text cosine
+        // on full-page renders adds noisy rank flips (~0.01 cosine differences) and is kept light.
+        if (textVector) scoreLists.push([2.4, ranks(candidatePool, (image) => textScores.get(image.id))]);
+        if (clipTextVector) scoreLists.push([0.4, ranks(candidatePool, (image) => clipTextScores.get(image.id))]);
+        if (lexicalRanked.length) scoreLists.push([1.5, ranks(candidatePool, (image) => lexicalScore.get(image.id) || 0)]);
       }
 
       const rrfK = 60;
@@ -297,7 +299,7 @@ export class ManualRetriever {
         results,
         total_candidates: filtered.length,
         ranked_candidates: candidatePool.length,
-        note: 'Изображения прикреплены как MCP image blocks для твоего просмотра. Чтобы показать схему пользователю, вставь в ответ Markdown ![...](image_path) (готовый файл страницы) или output_image_path из get_manual_image для точного увеличенного кропа — не вырезай через Bash/Python. legend (если есть) — соответствие «номер → название» из текста, уже отсортированное по номеру (в исходном тексте колонки могут идти вперемешку, например 1,5,2,6). Положение и линии проверяй визуально по картинке, шаги действий — по text/read_pages. Направления пиши относительно автомобиля/детали (в сторону спинки, к двери), а не сторон картинки.',
+        note: 'Изображения прикреплены как MCP image blocks для твоего просмотра. Не показывай пользователю results[0] вслепую при limit>1: выбери кандидата, чья легенда/текст и картинка действительно про искомый узел (например, для кнопок ключа нужна страница с «Кнопка дистанционного запуска» в legend, а не замена батарейки CR2032), и покажи пользователю ОДНУ лучшую через Markdown ![...](output_image_path или image_path). Для кропа вызови get_manual_image (он вернёт output_image_path увеличенного фрагмента) — не вырезай через Bash/Python. legend (если есть) отсортирован по номеру (в сыром тексте колонки идут вперемешку, например 1,5,2,6). Положение и линии проверяй визуально, шаги — по text/read_pages. Направления пиши относительно автомобиля/детали (в сторону спинки, к двери), а не сторон картинки.',
       };
     } finally {
       fs.rmSync(temporaryDir, { recursive: true, force: true });

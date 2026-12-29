@@ -65,6 +65,12 @@ try {
     image_base64: fs.readFileSync(motorPage.image_path).toString('base64'), limit: 1,
   });
   assert.equal(base64Image.results[0].printed_page, 14, 'base64 image query should work');
+  const keyButtons = await retriever.searchImages({
+    query: 'смарт-ключ кнопки дистанционный запуск',
+    query_en: 'car smart key buttons diagram',
+    limit: 3,
+  });
+  assert.equal(keyButtons.results[0].printed_page, 15, 'Key buttons query should rank page 15 first, not battery page');
   const crop = await retriever.renderImage(motorPage.image_id, {
     crop: { x: 0.08, y: 0.1, width: 0.84, height: 0.58 },
     max_width: 1400,

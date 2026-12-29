@@ -5,7 +5,7 @@ import { z } from 'zod';
 export function createManualMcpServer(retriever) {
   const server = new McpServer({
     name: 'car-manual-rag',
-    version: '0.2.1',
+    version: '0.2.2',
   }, {
     instructions: [
       retriever.info().title || 'Локальный поиск по руководству.',
@@ -53,7 +53,7 @@ export function createManualMcpServer(retriever) {
       query_en: z.string().max(500).optional().describe('Английский перевод запроса для CLIP text-to-image поиска; желательно указывать'),
       image_path: z.string().min(1).max(2048).optional().describe('Локальный путь к фотографии пользователя для поиска похожих страниц'),
       image_base64: z.string().max(20_000_000).optional().describe('Фотография в base64 или data URI, если локальный путь недоступен'),
-      limit: z.number().int().min(1).max(5).default(3).describe('Сколько страниц-кандидатов вернуть (до 5); для показа пользователю часто достаточно 1–2'),
+      limit: z.number().int().min(1).max(5).default(3).describe('Сколько страниц-кандидатов вернуть (до 5). При поиске новой страницы оставляй 2–3, чтобы выбрать подходящую глазами и по legend; пользователю показывай 1 лучшую'),
       include_images: z.boolean().default(true).describe('Прикрепить ли найденные страницы как image-блоки MCP для просмотра моделью'),
       page_from: z.number().int().min(1).optional().describe('Нижний предел печатного номера страницы'),
       page_to: z.number().int().min(1).optional().describe('Верхний предел печатного номера страницы'),

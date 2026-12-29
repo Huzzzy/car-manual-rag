@@ -1,6 +1,6 @@
 {
   "name": "car-manual-rag",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Harness-agnostic local hybrid RAG with stdio and Streamable HTTP MCP transports",
   "private": true,
   "type": "module",
